@@ -29,6 +29,7 @@ jobs:
     # Only skip if workflow_run is the trigger AND it failed. Manual/Schedule will still run.
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     permissions:
+      actions: write
       contents: read
       security-events: write # To upload results to the Security tab
       id-token: write
@@ -89,6 +90,7 @@ jobs:
           format: 'sarif'
           output: 'trivy-results-grpc.sarif'
           severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
           exit-code: '1'
           limit-severities-for-sarif: true
 
@@ -119,6 +121,7 @@ jobs:
           format: 'sarif'
           output: 'trivy-results-web.sarif'
           severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
           exit-code: '1'
           limit-severities-for-sarif: true
 
@@ -138,6 +141,100 @@ jobs:
           name: web-vulnerability-report
           path: trivy-results-web.sarif # Report location 
           retention-days: 15
+
+      # Triage CVEs: Base Image Rebuild (os-pkgs) vs. Copilot Autofix PR (lang-pkgs)
+      - name: Remediate CVEs (Base Rebuild vs. Copilot Autofix)
+        if: |
+          github.event_name != 'workflow_run' &&
+          (steps.scan-grpc.outcome == 'failure' || steps.scan-web.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ secrets.COPILOT_ASSIGN_PAT }} # Needs 'actions: write' & 'security_events: write'
+        run: |
+          REBUILD_GRPC=false
+          REBUILD_WEB=false
+          HAS_LANG_CVE=false
+
+          # Helper function to inspect Trivy SARIF/JSON for OS vs App vulnerabilities
+          check_sarif_cves() {
+            local sarif_file=$1
+            local target=$2
+
+            if [[ ! -f "$sarif_file" ]]; then return; fi
+
+            # Chainguard OS packages in Trivy SARIF have artifact locations like "var/lib/db/sbom/..." or purl "pkg:apk/wolfi/..."
+            OS_COUNT=$(jq '[.runs[0].results[]? | select(.locations[0].physicalLocation.artifactLocation.uri | test("sbom|apk|wolfi|lib/dpkg"; "i"))] | length' "$sarif_file")
+            TOTAL_COUNT=$(jq '[.runs[0].results[]?] | length' "$sarif_file")
+            LANG_COUNT=$((TOTAL_COUNT - OS_COUNT))
+
+            echo "$target -> Total: $TOTAL_COUNT | OS CVEs: $OS_COUNT | App Library CVEs: $LANG_COUNT"
+
+            if [[ "$OS_COUNT" -gt 0 ]]; then
+              if [[ "$target" == "grpc" ]]; then REBUILD_GRPC=true; fi
+              if [[ "$target" == "web" ]]; then REBUILD_WEB=true; fi
+            fi
+
+            if [[ "$LANG_COUNT" -gt 0 ]]; then
+              HAS_LANG_CVE=true
+            fi
+          }
+
+          if [[ "${{ steps.scan-grpc.outcome }}" == "failure" ]]; then
+            check_sarif_cves "trivy-results-grpc.sarif" "grpc"
+          fi
+
+          if [[ "${{ steps.scan-web.outcome }}" == "failure" ]]; then
+            check_sarif_cves "trivy-results-web.sarif" "web"
+          fi
+
+          # 1. Trigger selective Base Image Rebuild (No PR needed; cascades Build -> Security -> Test -> GHCR)
+          if [[ "$REBUILD_GRPC" == "true" && "$REBUILD_WEB" == "true" ]]; then
+            echo "Triggering full base image rebuild for both gRPC and Web..."
+            gh workflow run build.yml --ref main -f target_image=both
+          elif [[ "$REBUILD_GRPC" == "true" ]]; then
+            echo "Triggering base image rebuild for gRPC..."
+            gh workflow run build.yml --ref main -f target_image=grpc
+          elif [[ "$REBUILD_WEB" == "true" ]]; then
+            echo "Triggering base image rebuild for Web..."
+            gh workflow run build.yml --ref main -f target_image=web
+          fi
+
+          # Helper function to batch-assign up to 25 unassigned alerts per service into ONE PR
+          trigger_service_autofix() {
+            local category=$1
+            local service_name=$2
+
+            # Fetch open Critical/High alerts for this specific category that are NOT already assigned
+            ALERT_NUMBERS=$(gh api "repos/${{ github.repository }}/code-scanning/alerts?ref=main&state=open&per_page=100" \
+              --jq "[.[] | select(
+                .most_recent_instance.category == \"$category\" and
+                (.rule.security_severity_level == \"critical\" or .rule.security_severity_level == \"high\") and
+                ((.assignees // []) | length == 0)
+              ) | .number] | .[0:25]")
+
+            ALERT_COUNT=$(echo "$ALERT_NUMBERS" | jq 'length')
+
+            if [[ "$ALERT_COUNT" -gt 0 ]]; then
+              echo "[$service_name] Batching $ALERT_COUNT alerts into one Copilot Autofix PR: $ALERT_NUMBERS"
+              gh api -X POST "repos/${{ github.repository }}/code-scanning/agentic-autofixes" \
+                -H "X-GitHub-Api-Version: 2026-03-10" \
+                --input - <<EOF
+              {
+                "alert_numbers": $ALERT_NUMBERS
+              }
+              EOF
+            else
+              echo "[$service_name] No new unassigned Critical/High alerts to batch."
+            fi
+          }
+
+          # 2. Trigger isolated batch PRs for gRPC and Web when App Library CVEs exist
+          if [[ "$HAS_LANG_CVE" == "true" ]]; then
+            echo "App library CVEs detected. Waiting 15s for SARIF indexing..."
+            sleep 15
+
+            trigger_service_autofix "grpc-scan-results" "gRPC"
+            trigger_service_autofix "web-scan-results" "Web"
+          fi
 
       # --- Show summary ---
       - name: Summary Status

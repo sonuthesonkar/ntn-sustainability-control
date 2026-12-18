@@ -174,7 +174,9 @@ jobs:
 
       # Push images to ghcr
       - name: Push images
-        if: steps.run-tests.outcome == 'success' && (env.PUSH_GRPC == 'true' || env.PUSH_WEB == 'true')
+        if: |
+            steps.run-tests.outcome == 'success' && (env.PUSH_GRPC == 'true' || env.PUSH_WEB == 'true') &&
+            github.event.workflow_run.head_branch == 'main'
         id: push-images
         run: |
           # Push gRPC image 

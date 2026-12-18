@@ -11,14 +11,19 @@ run-name: >-
 on:
   push:
     branches: [ main ]
+  pull_request:
+    branches: [ main ]
   workflow_dispatch:  # Allows manual trigger
     inputs:
-      info:
-        description: '⚠️ Force a full build of both images.'
-        required: false
+      target_image:
+        description: 'Which image to rebuild'
+        required: true
+        default: 'both'
         type: choice
         options:
-          - "Full build"
+          - "both"
+          - "grpc"
+          - "web"
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -84,12 +89,14 @@ jobs:
       # --- gRPC Build (with trivy scan label), and Save ---
       - name: Build (with trivy scan label) and Save gRPC Image
         if: |
-          steps.changes.outputs.grpc == 'true' || github.event_name == 'workflow_dispatch'
+          steps.changes.outputs.grpc == 'true' || 
+          (github.event_name == 'workflow_dispatch' && (inputs.target_image == 'both' || inputs.target_image == 'grpc'))
         id: build-grpc
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ./grpc/Dockerfile
+          pull: true
           tags: |
             ${{ env.REGISTRY }}${{ env.IMAGE_NAME_GRPC }}:latest
           labels: |
@@ -104,12 +111,14 @@ jobs:
       # --- Web Build (with trivy scan label), and Save ---
       - name: Build (with trivy scan label) and Save Web Image
         if: |
-          steps.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch'
+          steps.changes.outputs.web == 'true' || 
+          (github.event_name == 'workflow_dispatch' && (inputs.target_image == 'both' || inputs.target_image == 'web'))
         id: build-web
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ./web/Dockerfile
+          pull: true
           tags: |
             ${{ env.REGISTRY }}${{ env.IMAGE_NAME_WEB }}:latest
           labels: |
