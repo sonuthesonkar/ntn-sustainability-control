@@ -1,4 +1,5 @@
 # --- STAGE 1: BUILD ---
+ARG CHAINGUARD_GLIBC_DYNAMIC_IMAGE=cgr.dev/chainguard/glibc-dynamic:latest
 FROM debian:12-slim AS builder
 
 # 1. Install Build Tools & Core Dependencies
@@ -60,7 +61,7 @@ WORKDIR /app/build
 
 # --- STAGE 2: RUNTIME (Chainguard) ---
 # This image is built specifically to fix the vulnerabilities
-FROM cgr.dev/chainguard/glibc-dynamic:latest AS runtime
+FROM ${CHAINGUARD_GLIBC_DYNAMIC_IMAGE} AS runtime
 
 # Required for versioning label
 ARG GRPC_VER=0

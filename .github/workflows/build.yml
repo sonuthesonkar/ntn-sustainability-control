@@ -90,6 +90,7 @@ jobs:
         with:
           context: .
           file: ./grpc/Dockerfile
+          pull: true
           tags: |
             ${{ env.REGISTRY }}${{ env.IMAGE_NAME_GRPC }}:latest
           labels: |
