@@ -145,7 +145,7 @@ jobs:
       # Triage CVEs: Base Image Rebuild (os-pkgs) vs. Copilot Autofix PR (lang-pkgs)
       - name: Remediate CVEs (Base Rebuild vs. Copilot Autofix)
         if: |
-          github.event_name != 'workflow_run' &&
+          always() && github.event_name != 'workflow_run' &&
           (steps.scan-grpc.outcome == 'failure' || steps.scan-web.outcome == 'failure')
         env:
           GH_TOKEN: ${{ secrets.COPILOT_ASSIGN_PAT }} # Needs 'actions: write' & 'security_events: write'
