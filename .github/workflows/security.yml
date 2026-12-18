@@ -215,13 +215,10 @@ jobs:
 
             if [[ "$ALERT_COUNT" -gt 0 ]]; then
               echo "[$service_name] Batching $ALERT_COUNT alerts into one Copilot Autofix PR: $ALERT_NUMBERS"
-              gh api -X POST "repos/${{ github.repository }}/code-scanning/agentic-autofixes" \
-                -H "X-GitHub-Api-Version: 2026-03-10" \
-                --input - <<EOF
-              {
-                "alert_numbers": $ALERT_NUMBERS
-              }
-              EOF
+              jq -n --argjson alerts "$ALERT_NUMBERS" '{"alert_numbers": $alerts}' | \
+                gh api -X POST "repos/${{ github.repository }}/code-scanning/agentic-autofixes" \
+                  -H "X-GitHub-Api-Version: 2026-03-10" \
+                  --input -
             else
               echo "[$service_name] No new unassigned Critical/High alerts to batch."
             fi
