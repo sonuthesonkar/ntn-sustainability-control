@@ -113,7 +113,7 @@ jobs:
 
       # Scan web image
       - name: Scan Web Image
-        if: github.event_name != 'workflow_run' || env.SCAN_WEB == 'true'
+        if: always() && (github.event_name != 'workflow_run' || env.SCAN_WEB == 'true')
         id: scan-web
         uses: aquasecurity/trivy-action@v0.36.0
         with:
