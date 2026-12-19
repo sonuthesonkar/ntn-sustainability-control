@@ -60,7 +60,7 @@ WORKDIR /app/build
 
 # --- STAGE 2: RUNTIME (Chainguard) ---
 # This image is built specifically to fix the vulnerabilities
-FROM cgr.dev/chainguard/glibc-dynamic:latest AS runtime
+FROM cgr.dev/chainguard/wolfi-base:latest AS runtime
 
 # Required for versioning label
 ARG GRPC_VER=0
@@ -73,7 +73,11 @@ LABEL org.opencontainers.image.description="Multiple gRPC services to monitor an
 LABEL org.opencontainers.image.version="${GRPC_VER}-${IMAGE_TAG}-${BLD_NMBR}-${GRPC_BLD_MSG}"
 LABEL org.opencontainers.image.licenses="MIT"
 
-# Execution (nonroot distroless runs as user 65532 by default)
+# Update the OS trust bundle before creating the runtime image
+USER root
+RUN apk upgrade --no-cache ca-certificates-bundle
+
+# Execution (nonroot runs as user 65532)
 USER 65532
 
 # Set WORKDIR to /app/build so ./binary works in both stages
