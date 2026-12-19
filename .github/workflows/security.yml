@@ -161,11 +161,18 @@ jobs:
 
             if [[ ! -f "$sarif_file" ]]; then return; fi
 
-            # Chainguard OS packages in Trivy SARIF have artifact locations like "var/lib/db/sbom/..." or purl "pkg:apk/wolfi/..."
-            OS_COUNT=$(jq '[.runs[0].results[]? | select(.locations[0].physicalLocation.artifactLocation.uri | test("sbom|apk|wolfi|lib/dpkg"; "i"))] | length' "$sarif_file")
-            TOTAL_COUNT=$(jq '[.runs[0].results[]?] | length' "$sarif_file")
-            LANG_COUNT=$((TOTAL_COUNT - OS_COUNT))
+            # Collect rule IDs that Trivy explicitly classifies as OsPackageVulnerability
+            OS_RULE_IDS=$(jq -c '[.runs[0].tool.driver.rules[]? | select(.name == "OsPackageVulnerability") | .id]' "$sarif_file")
 
+            read -r TOTAL_COUNT OS_COUNT < <(jq -r --argjson os_ids "$OS_RULE_IDS" '
+              (.runs[0].results // []) as $r |
+              [
+                ($r | length),
+                ($r | map(select(.ruleId as $id | $os_ids | index($id))) | length)
+              ] | @tsv
+            ' "$sarif_file")
+
+            LANG_COUNT=$((TOTAL_COUNT - OS_COUNT))
             echo "$target -> Total: $TOTAL_COUNT | OS CVEs: $OS_COUNT | App Library CVEs: $LANG_COUNT"
 
             if [[ "$OS_COUNT" -gt 0 ]]; then
