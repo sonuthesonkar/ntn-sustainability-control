@@ -152,7 +152,8 @@ jobs:
         run: |
           REBUILD_GRPC=false
           REBUILD_WEB=false
-          HAS_LANG_CVE=false
+          LANG_GRPC=false
+          LANG_WEB=false
 
           # Helper function to inspect Trivy SARIF for OS vs App vulnerabilities
           check_sarif_cves() {
@@ -180,7 +181,8 @@ jobs:
             fi
 
             if [[ "$LANG_COUNT" -gt 0 ]]; then
-              HAS_LANG_CVE=true
+              if [[ "$target" == "grpc" ]]; then LANG_GRPC=true; fi
+              if [[ "$target" == "web" ]]; then LANG_WEB=true; fi
             fi
           }
 
@@ -229,13 +231,17 @@ jobs:
             fi
           }
 
-          # 2. Trigger isolated batch PRs for gRPC and Web when App Library CVEs exist
-          if [[ "$HAS_LANG_CVE" == "true" ]]; then
+          # 2. Trigger isolated batch PRs ONLY for services with App Library CVEs
+          if [[ "$LANG_GRPC" == "true" || "$LANG_WEB" == "true" ]]; then
             echo "App library CVEs detected. Waiting 15s for SARIF indexing..."
             sleep 15
 
-            trigger_service_autofix "grpc-scan-results" "gRPC"
-            trigger_service_autofix "web-scan-results" "Web"
+            if [[ "$LANG_GRPC" == "true" ]]; then
+              trigger_service_autofix "grpc-scan-results" "gRPC"
+            fi
+            if [[ "$LANG_WEB" == "true" ]]; then
+              trigger_service_autofix "web-scan-results" "Web"
+            fi
           fi
 
       # --- Show summary ---
