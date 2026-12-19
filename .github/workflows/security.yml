@@ -148,20 +148,19 @@ jobs:
           always() && github.event_name != 'workflow_run' &&
           (steps.scan-grpc.outcome == 'failure' || steps.scan-web.outcome == 'failure')
         env:
-          GH_TOKEN: ${{ secrets.COPILOT_ASSIGN_PAT }} # Needs 'actions: write' & 'security_events: write'
+          GH_TOKEN: ${{ secrets.COPILOT_ASSIGN_PAT }} # Needs 'actions: write', 'security_events: write', 'contents: write'
         run: |
           REBUILD_GRPC=false
           REBUILD_WEB=false
           HAS_LANG_CVE=false
 
-          # Helper function to inspect Trivy SARIF/JSON for OS vs App vulnerabilities
+          # Helper function to inspect Trivy SARIF for OS vs App vulnerabilities
           check_sarif_cves() {
             local sarif_file=$1
             local target=$2
 
             if [[ ! -f "$sarif_file" ]]; then return; fi
 
-            # Collect rule IDs that Trivy explicitly classifies as OsPackageVulnerability
             OS_RULE_IDS=$(jq -c '[.runs[0].tool.driver.rules[]? | select(.name == "OsPackageVulnerability") | .id]' "$sarif_file")
 
             read -r TOTAL_COUNT OS_COUNT < <(jq -r --argjson os_ids "$OS_RULE_IDS" '
@@ -196,13 +195,13 @@ jobs:
           # 1. Trigger selective Base Image Rebuild (No PR needed; cascades Build -> Security -> Test -> GHCR)
           if [[ "$REBUILD_GRPC" == "true" && "$REBUILD_WEB" == "true" ]]; then
             echo "Triggering full base image rebuild for both gRPC and Web..."
-            gh workflow run build.yml --ref main -f target_image=both
+            gh workflow run build.yml -R "${{ github.repository }}" --ref main -f target_image=both || true
           elif [[ "$REBUILD_GRPC" == "true" ]]; then
             echo "Triggering base image rebuild for gRPC..."
-            gh workflow run build.yml --ref main -f target_image=grpc
+            gh workflow run build.yml -R "${{ github.repository }}" --ref main -f target_image=grpc || true
           elif [[ "$REBUILD_WEB" == "true" ]]; then
             echo "Triggering base image rebuild for Web..."
-            gh workflow run build.yml --ref main -f target_image=web
+            gh workflow run build.yml -R "${{ github.repository }}" --ref main -f target_image=web || true
           fi
 
           # Helper function to batch-assign up to 25 unassigned alerts per service into ONE PR
@@ -210,7 +209,6 @@ jobs:
             local category=$1
             local service_name=$2
 
-            # Fetch open Critical/High alerts for this specific category that are NOT already assigned
             ALERT_NUMBERS=$(gh api "repos/${{ github.repository }}/code-scanning/alerts?ref=main&state=open&per_page=100" \
               --jq "[.[] | select(
                 .most_recent_instance.category == \"$category\" and
@@ -225,7 +223,7 @@ jobs:
               jq -n --argjson alerts "$ALERT_NUMBERS" '{"alert_numbers": $alerts}' | \
                 gh api -X POST "repos/${{ github.repository }}/code-scanning/agentic-autofixes" \
                   -H "X-GitHub-Api-Version: 2026-03-10" \
-                  --input -
+                  --input - || true
             else
               echo "[$service_name] No new unassigned Critical/High alerts to batch."
             fi
